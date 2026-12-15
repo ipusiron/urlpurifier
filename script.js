@@ -877,7 +877,6 @@ function cleanBatch(multiline, opts) {
 function setupUI() {
   // 先に静的な文言を差し替えてから、各機能を組み立てる
   window.i18n.apply();
-  window.i18n.restoreCarriedState();
 
   const $btnLang = document.getElementById("btnLang");
   if ($btnLang) {
@@ -916,6 +915,39 @@ function setupUI() {
     $custom.value = readCustom();
     $custom.addEventListener("change", () => writeCustom($custom.value));
   }
+  const restoreResult = window.i18n.restoreCarriedState();
+  let revision = 0;
+  let copyRequest = 0;
+  let copyTimer;
+
+  function resetCopy() {
+    clearTimeout(copyTimer);
+    $btnCopy.classList.remove("copied");
+    $btnCopy.textContent = uiText("form.copy");
+  }
+
+  // 更新前のURLをコピーしたり、待機中だった一括処理で結果を戻したりしない。
+  function clearResult() {
+    revision++;
+    copyRequest++;
+    resetCopy();
+    $btnCopy.disabled = true;
+    $out.value = "";
+    for (const id of ["stats", "removedReport", "riskReport", "structureReport"]) {
+      const panel = document.getElementById(id);
+      if (panel) {
+        panel.hidden = true;
+        panel.replaceChildren();
+      }
+    }
+    hideToast();
+  }
+
+  $btnCopy.disabled = true;
+  $in.addEventListener("input", clearResult);
+  $custom?.addEventListener("input", clearResult);
+  $amazonMode.addEventListener("change", clearResult);
+  $strong.addEventListener("change", clearResult);
 
   /** 入力欄の文字列を、名前の配列にする */
   const customParamList = () => {
@@ -927,6 +959,8 @@ function setupUI() {
   };
 
   $btnClean.addEventListener("click", async () => {
+    clearResult();
+    const request = revision;
     const inputText = $in.value || "";
     const lines = inputText.split(/\r?\n/).filter(line => line.trim());
     const isLargeJob = lines.length > 10;
@@ -948,11 +982,13 @@ function setupUI() {
     }
 
     try {
+      if (request !== revision) return;
       const batchResult = cleanBatch(inputText, options);
       
       // 結果テキストエリアに表示
       const outputText = batchResult.results.map(formatOutputLine).join("\n");
       $out.value = outputText;
+      $btnCopy.disabled = !outputText;
       
       // 統計表示を更新
       updateStats(batchResult.stats);
@@ -983,6 +1019,8 @@ function setupUI() {
     }
   });
 
+  if (restoreResult) $btnClean.click();
+
   // 貼ってすぐ実行できるように、Ctrl+Enter（Macは Cmd+Enter）でも動かす
   $in.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
@@ -993,23 +1031,22 @@ function setupUI() {
 
   $btnCopy.addEventListener("click", async () => {
     if (!$out.value) return;
-    const originalText = $btnCopy.textContent;
+    const request = ++copyRequest;
+    resetCopy();
 
     const markCopied = () => {
       $btnCopy.textContent = uiText("form.copied");
       $btnCopy.classList.add("copied");
       showToast(uiText("toast.copied"));
-      setTimeout(() => {
-        $btnCopy.classList.remove("copied");
-        $btnCopy.textContent = originalText;
-      }, 1500);
+      copyTimer = setTimeout(resetCopy, 1500);
     };
 
     try {
       await navigator.clipboard.writeText($out.value);
-      markCopied();
+      if (request === copyRequest) markCopied();
       return;
     } catch (e) {
+      if (request !== copyRequest) return;
       // クリップボードが使えない場合（file:// や権限なし）は選択してから試す
     }
 
@@ -1029,12 +1066,8 @@ function setupUI() {
 
   $btnClear.addEventListener("click", () => {
     $in.value = "";
-    $out.value = "";
-    // 前回の内訳と注意書きも消す。残っていると別のURLの話と取り違える
-    updateRemovedReport([]);
-    updateRiskReport([]);
-    updateStructureReport([]);
-    updateStats({ totalUrls: 0, totalChanged: 0, totalParamsRemoved: 0, totalErrors: 0 });
+    clearResult();
+    hideUrlPreview();
   });
 
   // ヘルプモーダル制御
@@ -1136,6 +1169,7 @@ function setupUI() {
   });
 
   $in.addEventListener('blur', () => {
+    clearTimeout(previewTimeout);
     hideUrlPreview();
   });
 }
@@ -1310,19 +1344,30 @@ function hideLoading() {
   }
 }
 
+let toastStart, toastEnd;
+
+function hideToast() {
+  clearTimeout(toastStart);
+  clearTimeout(toastEnd);
+  const toast = document.getElementById("toast");
+  toast.classList.remove("show");
+  toast.textContent = "";
+}
+
 /** Toast 表示 */
 function showToast(message, type = "success") {
+  hideToast();
   const toast = document.getElementById("toast");
   toast.textContent = message;
   toast.className = `toast ${type}`;
   
   // アニメーション表示
-  setTimeout(() => {
+  toastStart = setTimeout(() => {
     toast.classList.add("show");
   }, 10);
   
   // 3秒後に非表示
-  setTimeout(() => {
+  toastEnd = setTimeout(() => {
     toast.classList.remove("show");
   }, 3000);
 }

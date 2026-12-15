@@ -366,7 +366,11 @@ class I18n {
       return field ? field.value : "";
     };
     try {
-      window.name = JSON.stringify({ urlpurifier: { input: valueOf("inputUrls"), output: valueOf("outputUrls") } });
+      window.name = JSON.stringify({ urlpurifier: {
+        input: valueOf("inputUrls"), output: valueOf("outputUrls"), custom: valueOf("customParams"),
+        amazon: document.getElementById("amazonMode").checked,
+        strict: document.getElementById("strictBlocklist").checked
+      } });
     } catch (e) {
       window.name = "";
     }
@@ -386,10 +390,14 @@ class I18n {
     window.name = "";
     if (!carried) return;
 
-    for (const [id, value] of [["inputUrls", carried.input], ["outputUrls", carried.output]]) {
+    for (const [id, value] of [["inputUrls", carried.input], ["customParams", carried.custom]]) {
       const field = document.getElementById(id);
-      if (field && value) field.value = value;
+      if (field && typeof value === "string") field.value = value;
     }
+    document.getElementById("amazonMode").checked = carried.amazon === true;
+    document.getElementById("strictBlocklist").checked = carried.strict === true;
+    // 入力と条件から、切り替え先の言語で結果と内訳を描き直す。
+    return Boolean(carried.output);
   }
 }
 

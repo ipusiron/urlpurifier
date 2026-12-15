@@ -8,6 +8,77 @@ const css = read("style.css");
 const js = read("script.js");
 const NL = String.fromCharCode(10);
 
+function setupPage() {
+  const nodes = new Map();
+  const field = (id) => {
+    if (!nodes.has(id)) nodes.set(id, {
+      value: "", checked: false, classList: { add() {}, remove() {} }, handlers: {},
+      select() {}, append() {}, setAttribute() {}, replaceChildren() {}, querySelector: field,
+      addEventListener(event, fn) { (this.handlers[event] ||= []).push(fn); },
+      fire(event) { return Promise.all(this.handlers[event].map(fn => fn())); },
+      click() { return this.fire("click"); }
+    });
+    return nodes.get(id);
+  };
+  const document = { getElementById: field, createElement: () => field(Symbol()), addEventListener() {} };
+  const window = { i18n: { apply() {}, restoreCarriedState() {}, t: key => key } };
+  let rejectCopy;
+  const clipboard = { writeText: () => new Promise((resolve, reject) => { rejectCopy = reject; }) };
+  const pending = new Map();
+  const run = new Function("document", "window", "navigator", "setTimeout", "clearTimeout", js + NL + "setupUI();");
+  run(document, window, { clipboard }, (fn, ms) => pending.set(ms, fn), () => {});
+  return { field, document, pending, deny: () => rejectCopy() };
+}
+
+test("入力や条件が変わると古い結果も許可待ちのコピーも無効になる", async () => {
+  const { field, document, deny } = setupPage();
+  let copies = 0;
+  document.execCommand = () => { copies++; return true; };
+  const input = field("inputUrls");
+  const output = field("outputUrls");
+  input.value = "https://example.org/item?utm_source=a";
+  for (const id of ["inputUrls", "customParams", "amazonMode", "strictBlocklist"]) {
+    await field("btnClean").click();
+    assert.equal(output.value, "https://example.org/item");
+    const job = field("btnCopy").click();
+    await field(id).fire(["inputUrls", "customParams"].includes(id) ? "input" : "change");
+    deny();
+    await job;
+    assert.equal(output.value, "");
+    assert.equal(field("btnCopy").disabled, true);
+    assert.equal(field("stats").hidden, true);
+    assert.equal(copies, 0);
+  }
+});
+
+test("一括処理の待機中にクリアした結果は復活しない", async () => {
+  const { field, pending } = setupPage();
+  field("inputUrls").value = Array(11).fill("https://example.com/").join(NL);
+  const job = field("btnClean").click();
+  await field("btnClear").click();
+  pending.get(50)();
+  await job;
+  assert.equal(field("outputUrls").value, "");
+  assert.equal(field("btnClean").disabled, false);
+});
+
+test("言語切替で保存拒否中も除去設定と内訳の再計算を引き継ぐ", () => {
+  const { field, document } = setupPage();
+  const window = {};
+  const location = { search: "?lang=ja", href: "https://example.com/", assign() {} };
+  new Function("document", "window", "location", "localStorage", read("i18n.js"))(document, window, location, null);
+  field("customParams").value = "extra";
+  field("strictBlocklist").checked = field("amazonMode").checked = true;
+  field("outputUrls").value = "https://example.org/";
+  window.i18n.setLanguage("en");
+  field("customParams").value = "";
+  field("strictBlocklist").checked = field("amazonMode").checked = false;
+  assert.equal(window.i18n.restoreCarriedState(), true);
+  assert.equal(window.name, "");
+  assert.equal(field("customParams").value, "extra");
+  assert.ok(field("strictBlocklist").checked && field("amazonMode").checked);
+});
+
 test("CSPを置き、不要なunsafe-inlineを含まない", () => {
   const match = html.match(/Content-Security-Policy" content="([^"]+)"/);
   assert.ok(match, "meta CSPがない");
